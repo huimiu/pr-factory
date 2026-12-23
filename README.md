@@ -10,7 +10,7 @@ This system never merges a pull request.
 npm start
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Click **Start demo run**, or:
+`npm start` builds the React page, then serves it with the API on [http://localhost:3000](http://localhost:3000). Click **Start demo run**, or:
 
 ```bash
 npm run demo
@@ -43,7 +43,9 @@ Each run records:
 - whether it is blocked on a human
 - the decision needed while blocked
 
-The page lists every run and updates live over server-sent events (`GET /api/stream`).
+The page shows each run as a flowchart and updates live over server-sent events (`GET /api/stream`). Completed, current, waiting, and rejected steps are marked separately. **View timestamps** opens the recorded step history.
+
+The page is a Vite + React app. UI controls use shadcn/ui. The flowchart uses React Flow (`@xyflow/react`).
 
 Step work is done by pluggable runners (`pickup`, `implement`, `review`, `finish`). The built-in demo runners simulate that work locally so the full flow can be verified without touching other repositories.
 

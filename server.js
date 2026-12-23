@@ -12,7 +12,7 @@ const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DEMO_STEP_MS = Number(process.env.DEMO_STEP_MS ?? 1500);
-const PUBLIC_DIR = path.join(__dirname, 'public');
+const DIST_DIR = path.join(__dirname, 'dist');
 
 const store = createStore({ dataDir: DATA_DIR });
 const sseClients = new Set();
@@ -86,24 +86,36 @@ function contentType(filePath) {
   if (filePath.endsWith('.css')) return 'text/css; charset=utf-8';
   if (filePath.endsWith('.js')) return 'text/javascript; charset=utf-8';
   if (filePath.endsWith('.svg')) return 'image/svg+xml';
+  if (filePath.endsWith('.json')) return 'application/json; charset=utf-8';
+  if (filePath.endsWith('.woff2')) return 'font/woff2';
+  if (filePath.endsWith('.map')) return 'application/json; charset=utf-8';
   return 'application/octet-stream';
 }
 
 function serveStatic(req, res, urlPath) {
+  if (!fs.existsSync(DIST_DIR)) {
+    res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Frontend build missing. Run npm run build.');
+    return;
+  }
+
   const relative = urlPath === '/' ? '/index.html' : urlPath;
-  const filePath = path.normalize(path.join(PUBLIC_DIR, relative));
-  if (!filePath.startsWith(PUBLIC_DIR)) {
+  const filePath = path.normalize(path.join(DIST_DIR, relative));
+  if (!filePath.startsWith(DIST_DIR)) {
     res.writeHead(403);
     res.end('Forbidden');
     return;
   }
-  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+
+  const exists = fs.existsSync(filePath) && fs.statSync(filePath).isFile();
+  const target = exists ? filePath : path.join(DIST_DIR, 'index.html');
+  if (!fs.existsSync(target)) {
     res.writeHead(404);
     res.end('Not found');
     return;
   }
-  res.writeHead(200, { 'Content-Type': contentType(filePath) });
-  fs.createReadStream(filePath).pipe(res);
+  res.writeHead(200, { 'Content-Type': contentType(target) });
+  fs.createReadStream(target).pipe(res);
 }
 
 async function handleApi(req, res, url) {

@@ -73,7 +73,7 @@ describe('HTTP API', () => {
     const html = await response.text();
     assert.equal(response.status, 200);
     assert.match(html, /PR Factory/);
-    assert.match(html, /Start demo run/);
+    assert.match(html, /id="root"/);
   });
 
   it('runs the demo flow through the API and gate', async () => {
