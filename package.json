@@ -1,0 +1,15 @@
+{
+  "name": "pr-factory",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Automated PR implementation and review factory with live step status and a human approval gate",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "demo": "node scripts/start-demo.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

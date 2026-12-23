@@ -1,0 +1,291 @@
+:root {
+  --bg: #10140f;
+  --panel: #1a2118;
+  --panel-2: #222b1f;
+  --line: #33402f;
+  --text: #e8efe3;
+  --muted: #9aab93;
+  --accent: #d7a441;
+  --accent-2: #f0c36a;
+  --ok: #7dbe6a;
+  --bad: #d36b5a;
+  --wait: #e0a14a;
+  --live: #7dbe6a;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+  background:
+    radial-gradient(circle at top left, #24301f 0, transparent 32%),
+    var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+
+.top,
+main {
+  width: min(1080px, calc(100% - 32px));
+  margin: 0 auto;
+}
+
+.top {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 36px 0 20px;
+  align-items: flex-start;
+}
+
+.eyebrow {
+  margin: 0 0 8px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 40px;
+  letter-spacing: -0.03em;
+}
+
+.lede {
+  margin-top: 10px;
+  max-width: 58ch;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.top-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.live {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.live[data-state="live"] {
+  color: var(--live);
+}
+
+.live[data-state="error"] {
+  color: var(--bad);
+}
+
+a {
+  color: var(--accent-2);
+}
+
+button {
+  appearance: none;
+  border: 0;
+  background: var(--accent);
+  color: #1a1408;
+  font: inherit;
+  font-weight: 650;
+  padding: 10px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+button.secondary {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+
+button.danger {
+  background: var(--bad);
+  color: white;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.blocked-banner {
+  width: min(1080px, calc(100% - 32px));
+  margin: 0 auto 20px;
+  padding: 16px 18px;
+  border: 1px solid #8a6230;
+  background: #2a2114;
+  border-radius: 12px;
+}
+
+.blocked-banner h2 {
+  font-size: 16px;
+  color: var(--accent-2);
+  margin-bottom: 8px;
+}
+
+.blocked-banner ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text);
+}
+
+.hidden {
+  display: none;
+}
+
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 14px;
+}
+
+.section-head p,
+.empty {
+  color: var(--muted);
+}
+
+.runs {
+  display: grid;
+  gap: 14px;
+  padding-bottom: 48px;
+}
+
+.run {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px;
+}
+
+.run.blocked {
+  border-color: #8a6230;
+  box-shadow: inset 3px 0 0 var(--wait);
+}
+
+.run.finished {
+  box-shadow: inset 3px 0 0 var(--ok);
+}
+
+.run.rejected {
+  box-shadow: inset 3px 0 0 var(--bad);
+}
+
+.run-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.run h3 {
+  font-size: 18px;
+}
+
+.meta,
+.history,
+.note {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.meta {
+  margin-top: 6px;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.badge {
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+
+.badge.wait {
+  background: #3a2b16;
+  border-color: #8a6230;
+  color: var(--accent-2);
+}
+
+.badge.ok {
+  color: var(--ok);
+}
+
+.badge.bad {
+  color: var(--bad);
+}
+
+.decision {
+  margin-top: 14px;
+  padding: 12px;
+  background: #2a2114;
+  border-radius: 10px;
+}
+
+.decision p {
+  margin-bottom: 10px;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+.history {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.history li {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.history strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.note {
+  margin-top: 4px;
+}
+
+@media (max-width: 720px) {
+  .top,
+  .run-head,
+  .history li {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .top-actions,
+  .badges {
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+}
