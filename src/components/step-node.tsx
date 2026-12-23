@@ -21,8 +21,8 @@ const STATE_LABEL: Record<StepVisualState, string> = {
 
 function badgeVariant(state: StepVisualState) {
   if (state === 'rejected') return 'destructive' as const;
-  if (state === 'waiting' || state === 'current') return 'default' as const;
-  if (state === 'completed') return 'secondary' as const;
+  if (state === 'current') return 'default' as const;
+  if (state === 'completed' || state === 'waiting') return 'secondary' as const;
   return 'outline' as const;
 }
 
@@ -33,24 +33,34 @@ export function StepNode({ data }: NodeProps<StepFlowNode>) {
       data-step-state={data.state}
       className={cn(
         'min-w-40 rounded-xl border bg-card px-3 py-2 text-card-foreground shadow-sm',
-        data.state === 'pending' && 'border-border opacity-60',
-        data.state === 'completed' && 'border-status-complete',
-        data.state === 'current' && 'border-status-current ring-2 ring-status-current/30',
-        data.state === 'waiting' && 'border-status-waiting ring-2 ring-status-waiting/40',
-        data.state === 'rejected' && 'border-status-rejected ring-2 ring-status-rejected/30',
+        data.state === 'pending' && 'border-border bg-muted/40 text-muted-foreground',
+        data.state === 'completed' && 'border-status-complete bg-status-complete/15',
+        data.state === 'current' && 'border-status-current bg-status-current/20 ring-2 ring-status-current/40',
+        data.state === 'waiting' && 'border-status-waiting bg-status-waiting/20 ring-2 ring-status-waiting/50',
+        data.state === 'rejected' && 'border-status-rejected bg-status-rejected/20 ring-2 ring-status-rejected/40',
       )}
     >
-      <Handle type="target" position={Position.Left} className="!bg-border" />
+      <Handle type="target" position={Position.Left} className="!bg-muted-foreground" />
       <div className="flex flex-col gap-2">
-        <p className="text-sm font-medium">{data.label}</p>
-        <Badge variant={badgeVariant(data.state)}>{STATE_LABEL[data.state]}</Badge>
+        <p className="text-sm font-medium text-card-foreground">{data.label}</p>
+        <Badge
+          variant={badgeVariant(data.state)}
+          className={cn(
+            data.state === 'completed' && 'bg-status-complete text-background',
+            data.state === 'current' && 'bg-status-current text-background',
+            data.state === 'waiting' && 'bg-status-waiting text-background',
+            data.state === 'rejected' && 'bg-status-rejected text-background',
+          )}
+        >
+          {STATE_LABEL[data.state]}
+        </Badge>
       </div>
-      <Handle type="source" position={Position.Right} className="!bg-border" />
+      <Handle type="source" position={Position.Right} className="!bg-muted-foreground" />
       {data.step === 'awaiting_approval' ? (
-        <Handle id="reject" type="source" position={Position.Bottom} className="!bg-border" />
+        <Handle id="reject" type="source" position={Position.Bottom} className="!bg-muted-foreground" />
       ) : null}
       {data.step === 'rejected' ? (
-        <Handle type="target" position={Position.Top} className="!bg-border" />
+        <Handle type="target" position={Position.Top} className="!bg-muted-foreground" />
       ) : null}
     </div>
   );

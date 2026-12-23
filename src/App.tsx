@@ -37,10 +37,14 @@ import { STEP_LABELS, formatTime } from '@/lib/run-flow';
 import type { Run, Snapshot } from '@/lib/types';
 
 function runBadge(run: Run) {
-  if (run.blockedOnHuman) return <Badge>Waiting for approval</Badge>;
-  if (run.status === 'finished') return <Badge variant="secondary">Finished</Badge>;
+  if (run.blockedOnHuman) {
+    return <Badge className="bg-status-waiting text-background">Waiting for approval</Badge>;
+  }
+  if (run.status === 'finished') {
+    return <Badge className="bg-status-complete text-background">Finished</Badge>;
+  }
   if (run.status === 'rejected') return <Badge variant="destructive">Rejected</Badge>;
-  return <Badge variant="outline">In progress</Badge>;
+  return <Badge className="bg-status-current text-background">In progress</Badge>;
 }
 
 function RunCard({

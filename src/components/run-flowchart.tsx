@@ -73,7 +73,7 @@ export function RunFlowchart({ run }: { run: Run }) {
 
   return (
     <div
-      className="h-80 w-full overflow-hidden rounded-lg border bg-muted/30"
+      className="h-80 w-full overflow-hidden rounded-lg border bg-card"
       data-flowchart-run={run.id}
       data-current-step={run.currentStep}
       data-blocked={run.blockedOnHuman ? 'yes' : 'no'}
@@ -94,7 +94,7 @@ export function RunFlowchart({ run }: { run: Run }) {
         preventScrolling={false}
         proOptions={{ hideAttribution: true }}
       >
-        <Background gap={18} />
+        <Background gap={18} color="var(--muted-foreground)" bgColor="var(--card)" />
       </ReactFlow>
     </div>
   );

@@ -45,7 +45,7 @@ Each run records:
 
 The page shows each run as a flowchart and updates live over server-sent events (`GET /api/stream`). Completed, current, waiting, and rejected steps are marked separately. **View timestamps** opens the recorded step history.
 
-The page is a Vite + React app. UI controls use shadcn/ui. The flowchart uses React Flow (`@xyflow/react`).
+The page is a Vite + React app in a dark theme. UI controls use shadcn/ui. The flowchart uses React Flow (`@xyflow/react`).
 
 Step work is done by pluggable runners (`pickup`, `implement`, `review`, `finish`). The built-in demo runners simulate that work locally so the full flow can be verified without touching other repositories.
 

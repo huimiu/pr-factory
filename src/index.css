@@ -139,5 +139,18 @@
     }
   html {
     @apply font-sans;
+    color-scheme: dark;
     }
+}
+
+.dark .react-flow {
+  --xy-background-color: var(--card);
+  --xy-background-pattern-dots-color: color-mix(in oklch, var(--muted-foreground) 45%, transparent);
+  --xy-edge-stroke: var(--muted-foreground);
+  --xy-edge-stroke-selected: var(--foreground);
+  --xy-node-background-color: var(--card);
+  --xy-node-color: var(--card-foreground);
+  --xy-node-border: 1px solid var(--border);
+  --xy-handle-background-color: var(--muted-foreground);
+  --xy-handle-border-color: var(--card);
 }
