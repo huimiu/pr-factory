@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { AlertCircleIcon, FactoryIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { RunFlowchart } from '@/components/run-flowchart';
@@ -34,7 +34,7 @@ import { Separator } from '@/components/ui/separator';
 import { Spinner } from '@/components/ui/spinner';
 import { Toaster } from '@/components/ui/sonner';
 import { STEP_LABELS, formatTime } from '@/lib/run-flow';
-import type { Run, Snapshot } from '@/lib/types';
+import type { Run, Snapshot, WatchTarget } from '@/lib/types';
 
 function runBadge(run: Run) {
   if (run.blockedOnHuman) {
@@ -146,6 +146,8 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [liveState, setLiveState] = useState<'connecting' | 'live' | 'error'>('connecting');
   const [starting, setStarting] = useState(false);
+  const [watchInput, setWatchInput] = useState('');
+  const [addingTarget, setAddingTarget] = useState(false);
 
   useEffect(() => {
     const source = new EventSource('/api/stream');
@@ -183,8 +185,37 @@ export default function App() {
     }
   }
 
+  async function addWatchTarget(event: FormEvent) {
+    event.preventDefault();
+    setAddingTarget(true);
+    try {
+      const response = await fetch('/api/watch-targets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: watchInput }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast.error(body.error || 'Could not add that watch target');
+        return;
+      }
+      setWatchInput('');
+    } finally {
+      setAddingTarget(false);
+    }
+  }
+
+  async function removeWatchTarget(target: WatchTarget) {
+    const response = await fetch(`/api/watch-targets/${target.id}`, { method: 'DELETE' });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      toast.error(body.error || 'Could not remove that watch target');
+    }
+  }
+
   const runs = snapshot?.runs ?? [];
   const blocked = snapshot?.blocked ?? [];
+  const targets = snapshot?.watchTargets ?? [];
 
   return (
     <div className="mx-auto flex min-h-svh w-full max-w-6xl flex-col gap-6 px-4 py-8">
@@ -217,11 +248,6 @@ export default function App() {
         <Alert>
           <AlertTitle>Watch configuration</AlertTitle>
           <AlertDescription>
-            Watched repositories:{' '}
-            {snapshot.config.watchedRepos.length > 0
-              ? snapshot.config.watchedRepos.join(', ')
-              : 'none configured'}
-            {' · '}
             webhook secret {snapshot.config.webhookConfigured ? 'configured' : 'missing'}
             {' · '}
             GitHub token {snapshot.config.githubTokenConfigured ? 'configured' : 'missing'}
@@ -234,6 +260,70 @@ export default function App() {
           </AlertDescription>
         </Alert>
       ) : null}
+
+      <Card data-watch-targets="panel">
+        <CardHeader>
+          <CardTitle>Watched repositories and pull requests</CardTitle>
+          <CardDescription>
+            Paste a pull request URL, a repository URL, or owner/repo. A pull request URL watches that pull request.
+            A repository URL watches that repository&apos;s pull requests. These controls are open the same way Approve and Reject are.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <form className="flex flex-col gap-2 sm:flex-row" onSubmit={addWatchTarget}>
+            <input
+              data-watch-input="url"
+              className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-input/30 px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              value={watchInput}
+              onChange={(event) => setWatchInput(event.target.value)}
+              placeholder="https://github.com/owner/repo/pull/123"
+              autoComplete="off"
+            />
+            <Button type="submit" data-watch-add="submit" disabled={addingTarget || !watchInput.trim()}>
+              {addingTarget ? <Spinner data-icon="inline-start" /> : null}
+              Add
+            </Button>
+          </form>
+          {targets.length === 0 ? (
+            <p className="text-sm text-muted-foreground" data-watch-empty="yes">
+              Nothing is being watched yet. Add a pull request or repository to start.
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-2" data-watch-list="yes">
+              {targets.map((target) => (
+                <li
+                  key={target.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2"
+                  data-watch-target={target.kind === 'pull' ? `${target.repo}#${target.number}` : target.repo}
+                  data-watch-kind={target.kind}
+                >
+                  <div className="flex flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium">
+                        {target.kind === 'pull' ? `${target.repo}#${target.number}` : target.repo}
+                      </span>
+                      <Badge variant="outline">
+                        {target.kind === 'pull' ? 'Pull request' : 'Repository'}
+                      </Badge>
+                    </div>
+                    <a className="text-sm text-muted-foreground underline-offset-4 hover:underline" href={target.url}>
+                      {target.url}
+                    </a>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    data-watch-remove={target.id}
+                    onClick={() => removeWatchTarget(target)}
+                  >
+                    Remove
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
 
       {blocked.length > 0 ? (
         <Alert>

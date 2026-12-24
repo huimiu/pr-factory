@@ -23,7 +23,7 @@ Optional environment variables:
 - `PORT` (default `3000`)
 - `DEMO_STEP_MS` (default `1500`) — delay for each demo step
 - `DATA_DIR` (default `./data`)
-- `WATCHED_REPOS` — comma-separated `owner/name` list. Empty means no repository is watched.
+- `WATCHED_REPOS` — optional comma-separated `owner/name` seed. The page can add repositories and pull requests even when this is empty.
 - `GITHUB_WEBHOOK_SECRET` — shared secret used to verify `X-Hub-Signature-256`
 - `GITHUB_TOKEN` — token used to read pull requests, push comment fixes, and resolve review threads
 - `COPILOT_GITHUB_TOKEN` — Copilot SDK token. Falls back to `GH_TOKEN`, then `GITHUB_TOKEN`
@@ -91,7 +91,7 @@ Watched events:
 
 A webhook is the primary intake because GitHub pushes comment and check events as they happen. Optional polling (`GITHUB_POLL_MS`) re-lists open pull request review comments for watched repositories. Use it only as reconciliation after a restart or a missed delivery; the webhook remains the live path.
 
-Which repositories are watched is `WATCHED_REPOS`, not a hard-coded repository.
+Watch targets are added from the page by pasting a pull request URL (`https://github.com/owner/repo/pull/123`), a repository URL (`https://github.com/owner/repo`), or `owner/repo`. They are stored under `DATA_DIR` and survive a restart. A pull request URL watches that pull request. A repository URL watches that repository's pull requests. Events for anything that was not added do not start a comment loop. `WATCHED_REPOS` is only an optional seed.
 
 ## Comment loop
 
@@ -119,7 +119,7 @@ Secrets are read only from the process environment. On Azure App Service that me
 
 Operator setup before the deployed site can watch real pull requests:
 
-1. Set the application settings above, including `WATCHED_REPOS`
+1. Set the application settings above. `WATCHED_REPOS` is optional; repositories and pull requests can be added from the page.
 2. Point each watched repository webhook at `https://<app-host>/api/webhooks/github`
 3. Use the same webhook secret stored in `GITHUB_WEBHOOK_SECRET`
 4. Subscribe the webhook to pull requests, pull request review comments, issue comments, check runs, and workflow runs

@@ -117,8 +117,19 @@ export type BlockedRun = {
   link: string;
 };
 
+export type WatchTarget = {
+  id: string;
+  kind: 'repo' | 'pull';
+  repo: string;
+  number?: number;
+  url: string;
+  source: 'page' | 'seed';
+  addedAt: string;
+};
+
 export type PublicConfig = {
   watchedRepos: string[];
+  seedRepos?: string[];
   commentLoopMaxRounds: number;
   githubPollMs: number;
   copilotModel: string;
@@ -134,5 +145,6 @@ export type Snapshot = {
   runs: Run[];
   blocked: BlockedRun[];
   config?: PublicConfig;
+  watchTargets?: WatchTarget[];
   generatedAt: string;
 };

@@ -15,6 +15,7 @@ import { createFakeCopilotAgent } from './lib/fake-copilot.js';
 import { createCommentLoop } from './lib/comment-loop.js';
 import { createWatchService } from './lib/watch.js';
 import { WATCH_STEP_LABELS, WATCH_STEPS } from './lib/watch-state.js';
+import { createWatchTargetStore } from './lib/watch-targets.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -27,6 +28,10 @@ const secrets = loadSecrets();
 const secretList = secretValues(secrets);
 const config = loadConfig();
 const store = createStore({ dataDir: DATA_DIR });
+const watchTargets = createWatchTargetStore({
+  store,
+  seedRepos: config.watchedRepos,
+});
 const sseClients = new Set();
 
 function publicBaseUrl(req) {
@@ -69,6 +74,7 @@ watch = createWatchService({
   commentLoop,
   publicBaseUrl: () => latestBaseUrl,
   onChange: () => broadcast(),
+  getWatchTargets: () => watchTargets.list(),
 });
 
 const orchestrator = createOrchestrator({
@@ -139,7 +145,11 @@ function snapshotPayload() {
     stepLabels: STEP_LABELS,
     watchSteps: WATCH_STEPS,
     watchStepLabels: WATCH_STEP_LABELS,
-    config: publicConfig(config, secrets),
+    config: {
+      ...publicConfig(config, secrets),
+      watchedRepos: [...new Set((state.watchTargets ?? []).map((target) => target.repo))],
+    },
+    watchTargets: state.watchTargets ?? [],
     generatedAt: new Date().toISOString(),
   }, secretList);
 }
@@ -192,7 +202,43 @@ async function handleApi(req, res, url) {
   latestBaseUrl = publicBaseUrl(req);
 
   if (req.method === 'GET' && url.pathname === '/api/health') {
-    json(res, 200, { ok: true, config: publicConfig(config, secrets) });
+    json(res, 200, {
+      ok: true,
+      config: {
+        ...publicConfig(config, secrets),
+        watchedRepos: [...new Set(watchTargets.list().map((target) => target.repo))],
+      },
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/watch-targets') {
+    json(res, 200, { targets: watchTargets.list() });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/watch-targets') {
+    const body = await readBody(req);
+    const added = await watchTargets.add(body.url ?? body.input ?? '');
+    let run = null;
+    if (added.target.kind === 'pull') {
+      run = await watch.ensureWatchRun({
+        repo: added.target.repo,
+        number: added.target.number,
+        title: `PR #${added.target.number}`,
+        url: added.target.url,
+      });
+    }
+    broadcast();
+    json(res, added.created ? 201 : 200, { target: added.target, created: added.created, run });
+    return;
+  }
+
+  const targetMatch = url.pathname.match(/^\/api\/watch-targets\/([^/]+)$/);
+  if (req.method === 'DELETE' && targetMatch) {
+    const removed = await watchTargets.remove(targetMatch[1]);
+    broadcast();
+    json(res, 200, { target: removed });
     return;
   }
 
@@ -293,12 +339,19 @@ const server = http.createServer(async (req, res) => {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isMain) {
-  watch.startPolling();
-  server.listen(PORT, HOST, () => {
-    latestBaseUrl = process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`;
-    console.log(`PR factory listening on http://localhost:${PORT}`);
-    console.log('This system never merges pull requests.');
-  });
+  watchTargets.seed()
+    .then(() => {
+      watch.startPolling();
+      server.listen(PORT, HOST, () => {
+        latestBaseUrl = process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`;
+        console.log(`PR factory listening on http://localhost:${PORT}`);
+        console.log('This system never merges pull requests.');
+      });
+    })
+    .catch((error) => {
+      console.error('failed to seed watch targets:', safeErrorMessage(error, secretList));
+      process.exit(1);
+    });
 }
 
-export { server, store, orchestrator, watch };
+export { server, store, orchestrator, watch, watchTargets };
