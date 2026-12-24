@@ -38,7 +38,7 @@ import type { Run, Snapshot } from '@/lib/types';
 
 function runBadge(run: Run) {
   if (run.blockedOnHuman) {
-    return <Badge className="bg-status-waiting text-background">Waiting for approval</Badge>;
+    return <Badge className="bg-status-waiting text-background">Waiting for a human</Badge>;
   }
   if (run.status === 'finished') {
     return <Badge className="bg-status-complete text-background">Finished</Badge>;
@@ -74,12 +74,13 @@ function RunCard({
           ) : null}
         </div>
         <RunFlowchart run={run} />
+        {run.kind === 'watch' ? <WatchDetails run={run} /> : null}
         {run.blockedOnHuman ? (
           <Alert>
             <AlertCircleIcon />
-            <AlertTitle>Waiting for approval</AlertTitle>
+            <AlertTitle>Waiting for a human</AlertTitle>
             <AlertDescription>
-              Decision needed: {run.decisionNeeded}. This run will not finish or merge until a person decides.
+              Decision needed: {run.decisionNeeded?.replace(/\.+$/, '')}. This run will not finish or merge until a person decides.
             </AlertDescription>
           </Alert>
         ) : null}
@@ -88,7 +89,7 @@ function RunCard({
         {run.blockedOnHuman ? (
           <>
             <Button data-approve={run.id} onClick={() => onDecide(run.id, 'approve')}>
-              Approve
+              {run.kind === 'watch' ? 'Acknowledge and continue watching' : 'Approve'}
             </Button>
             <Button
               data-reject={run.id}
@@ -192,8 +193,9 @@ export default function App() {
           <p className="text-xs tracking-widest text-muted-foreground uppercase">Hui · local factory</p>
           <h1 className="font-heading text-3xl font-medium">PR Factory</h1>
           <p className="max-w-2xl text-muted-foreground">
-            Each run moves through pickup, implement, review, then stops at the human gate.
-            Nothing finishes, and nothing is merged, until a person approves.
+            Demo runs move through pickup, implement, review, then stop at the human gate.
+            Watched pull requests record GitHub events and run a bounded comment loop.
+            Nothing is merged, and out-of-scope comments wait for a person.
           </p>
         </div>
         <div className="flex flex-col items-start gap-3 sm:items-end">
@@ -210,6 +212,28 @@ export default function App() {
           </Button>
         </div>
       </header>
+
+      {snapshot?.config ? (
+        <Alert>
+          <AlertTitle>Watch configuration</AlertTitle>
+          <AlertDescription>
+            Watched repositories:{' '}
+            {snapshot.config.watchedRepos.length > 0
+              ? snapshot.config.watchedRepos.join(', ')
+              : 'none configured'}
+            {' · '}
+            webhook secret {snapshot.config.webhookConfigured ? 'configured' : 'missing'}
+            {' · '}
+            GitHub token {snapshot.config.githubTokenConfigured ? 'configured' : 'missing'}
+            {' · '}
+            Copilot {snapshot.config.copilotAgent === 'fake' ? 'fake agent' : snapshot.config.copilotConfigured ? 'configured' : 'missing'}
+            {' · '}
+            model {snapshot.config.copilotModel}
+            {' · '}
+            round limit {snapshot.config.commentLoopMaxRounds}
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       {blocked.length > 0 ? (
         <Alert>
@@ -269,6 +293,102 @@ export default function App() {
         )}
       </section>
       <Toaster />
+    </div>
+  );
+}
+
+function WatchDetails({ run }: { run: Run }) {
+  const events = run.events ?? [];
+  const rounds = run.commentLoop?.rounds ?? [];
+
+  return (
+    <div className="flex flex-col gap-4" data-watch-details={run.id}>
+      <div className="flex flex-wrap gap-2 text-sm text-muted-foreground">
+        <span data-loop-status={run.commentLoop?.status ?? 'idle'}>
+          Comment loop: {run.commentLoop?.status ?? 'idle'}
+        </span>
+        <span>
+          Rounds: {run.commentLoop?.roundsCompleted ?? 0}/{run.commentLoop?.maxRounds ?? 0}
+        </span>
+        <span>Pending comments: {run.pendingComments?.length ?? 0}</span>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <h3 className="text-sm font-medium">Received events</h3>
+        {events.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No GitHub events recorded yet.</p>
+        ) : (
+          <ol className="flex flex-col gap-2" data-event-list={run.id}>
+            {events.map((event) => (
+              <li
+                key={event.id}
+                className="rounded-lg border bg-muted/20 px-3 py-2 text-sm"
+                data-event-type={event.event ?? event.type}
+                data-comment-id={event.comment?.id ?? ''}
+                data-check-name={event.check?.name ?? ''}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline">{event.event ?? event.type}</Badge>
+                  <span className="text-muted-foreground">{formatTime(event.at)}</span>
+                  {event.action ? <span>action {event.action}</span> : null}
+                </div>
+                {event.comment ? (
+                  <p className="mt-1">
+                    Comment from {event.comment.author}: {event.comment.body}
+                  </p>
+                ) : null}
+                {event.check ? (
+                  <p className="mt-1">
+                    Check {event.check.name}: {event.check.conclusion}
+                  </p>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <h3 className="text-sm font-medium">Comment loop rounds</h3>
+        {rounds.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No comment rounds yet.</p>
+        ) : (
+          <ol className="flex flex-col gap-2" data-round-list={run.id}>
+            {rounds.map((round) => (
+              <li
+                key={`${round.round}-${round.startedAt}`}
+                className="rounded-lg border bg-muted/20 px-3 py-2 text-sm"
+                data-round={round.round}
+                data-round-action={round.action}
+                data-in-scope={round.decision ? String(round.decision.inScope) : ''}
+                data-blocked={round.blockedOnHuman ? 'yes' : 'no'}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline">Round {round.round}</Badge>
+                  <span>{round.action}</span>
+                  <span className="text-muted-foreground">{formatTime(round.startedAt)}</span>
+                </div>
+                <p className="mt-1">Comment: {round.comment.body}</p>
+                {round.decision ? (
+                  <p className="mt-1">
+                    In scope: {round.decision.inScope ? 'yes' : 'no'}
+                    {' · '}
+                    Reasonable: {round.decision.reasonable ? 'yes' : 'no'}
+                    {' · '}
+                    Ambiguous: {round.decision.ambiguous ? 'yes' : 'no'}
+                    {' · '}
+                    {round.decision.reason}
+                  </p>
+                ) : null}
+                <p className="mt-1 text-muted-foreground">
+                  Blocked on human: {round.blockedOnHuman ? 'yes' : 'no'}
+                </p>
+                {round.note ? <p className="mt-1">{round.note}</p> : null}
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
     </div>
   );
 }

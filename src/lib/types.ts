@@ -1,10 +1,19 @@
-export type StepId =
+export type DemoStepId =
   | 'pickup'
   | 'implement'
   | 'review'
   | 'awaiting_approval'
   | 'finish'
   | 'rejected';
+
+export type WatchStepId =
+  | 'watching'
+  | 'comment_loop'
+  | 'awaiting_approval'
+  | 'finish'
+  | 'rejected';
+
+export type StepId = DemoStepId | WatchStepId;
 
 export type StepVisualState = 'pending' | 'completed' | 'current' | 'waiting' | 'rejected';
 
@@ -15,14 +24,70 @@ export type HistoryEntry = {
   note: string | null;
 };
 
+export type PullRequestRef = {
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  headRef?: string | null;
+  headSha?: string | null;
+};
+
+export type RunComment = {
+  id: string;
+  kind: string;
+  author: string;
+  body: string;
+  url: string | null;
+  path: string | null;
+};
+
+export type RunCheck = {
+  kind: string;
+  name: string;
+  conclusion: string;
+  url: string | null;
+  headSha: string | null;
+};
+
+export type RunEvent = {
+  id: string;
+  type: string;
+  at: string;
+  source?: string;
+  deliveryId?: string;
+  event?: string;
+  action?: string | null;
+  comment?: RunComment | null;
+  check?: RunCheck | null;
+  step?: StepId;
+  blockedOnHuman?: boolean;
+};
+
+export type CommentDecision = {
+  inScope: boolean;
+  reasonable: boolean;
+  ambiguous: boolean;
+  reason: string;
+};
+
+export type CommentLoopRound = {
+  round: number;
+  startedAt: string;
+  finishedAt: string | null;
+  currentStep: StepId;
+  comment: RunComment;
+  decision: CommentDecision | null;
+  action: string;
+  blockedOnHuman: boolean;
+  note: string | null;
+  resolved?: boolean;
+};
+
 export type Run = {
   id: string;
-  pr: {
-    repo: string;
-    number: number;
-    title: string;
-    url: string;
-  };
+  kind?: 'demo' | 'watch';
+  pr: PullRequestRef;
   currentStep: StepId;
   blockedOnHuman: boolean;
   decisionNeeded: string | null;
@@ -30,6 +95,14 @@ export type Run = {
   history: HistoryEntry[];
   approval: { decision: 'approve' | 'reject'; at: string } | null;
   notes: { at: string; step: StepId; text: string }[];
+  events?: RunEvent[];
+  commentLoop?: {
+    maxRounds: number;
+    roundsCompleted: number;
+    status: string;
+    rounds: CommentLoopRound[];
+  } | null;
+  pendingComments?: RunComment[];
   status: 'running' | 'finished' | 'rejected';
   createdAt: string;
   updatedAt: string;
@@ -44,8 +117,22 @@ export type BlockedRun = {
   link: string;
 };
 
+export type PublicConfig = {
+  watchedRepos: string[];
+  commentLoopMaxRounds: number;
+  githubPollMs: number;
+  copilotModel: string;
+  copilotReasoningEffort: string;
+  webhookConfigured: boolean;
+  githubTokenConfigured: boolean;
+  copilotConfigured: boolean;
+  githubClient: string;
+  copilotAgent: string;
+};
+
 export type Snapshot = {
   runs: Run[];
   blocked: BlockedRun[];
+  config?: PublicConfig;
   generatedAt: string;
 };

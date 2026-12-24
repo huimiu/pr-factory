@@ -4,6 +4,8 @@ export const STEP_LABELS: Record<StepId, string> = {
   pickup: 'Pick up work',
   implement: 'Implement',
   review: 'Review',
+  watching: 'Watch pull request',
+  comment_loop: 'Handle review comments',
   awaiting_approval: 'Wait for human approval',
   finish: 'Finish',
   rejected: 'Rejected',
@@ -18,8 +20,20 @@ export const FLOW_STEPS: StepId[] = [
   'rejected',
 ];
 
+export const WATCH_FLOW_STEPS: StepId[] = [
+  'watching',
+  'comment_loop',
+  'awaiting_approval',
+  'finish',
+  'rejected',
+];
+
+export function stepsForRun(run: Run): StepId[] {
+  return run.kind === 'watch' ? WATCH_FLOW_STEPS : FLOW_STEPS;
+}
+
 export function stepVisualState(run: Run, step: StepId): StepVisualState {
-  const entry = run.history.find((item) => item.step === step);
+  const entry = [...run.history].reverse().find((item) => item.step === step);
 
   if (step === 'rejected') {
     if (run.currentStep === 'rejected' || run.status === 'rejected') return 'rejected';

@@ -6,6 +6,15 @@ import { createStore } from './lib/store.js';
 import { createDemoRunners } from './lib/runners.js';
 import { createOrchestrator } from './lib/orchestrator.js';
 import { STEP_LABELS, STEPS } from './lib/state-machine.js';
+import { loadConfig, publicConfig } from './lib/config.js';
+import { loadSecrets, redactValue, safeErrorMessage, secretValues } from './lib/secrets.js';
+import { createGitHubClient } from './lib/github-client.js';
+import { createFakeGitHubClient } from './lib/fake-github.js';
+import { createCopilotAgent } from './lib/copilot-agent.js';
+import { createFakeCopilotAgent } from './lib/fake-copilot.js';
+import { createCommentLoop } from './lib/comment-loop.js';
+import { createWatchService } from './lib/watch.js';
+import { WATCH_STEP_LABELS, WATCH_STEPS } from './lib/watch-state.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -14,6 +23,9 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DEMO_STEP_MS = Number(process.env.DEMO_STEP_MS ?? 1500);
 const DIST_DIR = path.join(__dirname, 'dist');
 
+const secrets = loadSecrets();
+const secretList = secretValues(secrets);
+const config = loadConfig();
 const store = createStore({ dataDir: DATA_DIR });
 const sseClients = new Set();
 
@@ -25,22 +37,77 @@ function publicBaseUrl(req) {
 
 let latestBaseUrl = process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`;
 
+const github = config.githubClient === 'fake'
+  ? createFakeGitHubClient({ dataDir: DATA_DIR })
+  : createGitHubClient({ token: secrets.githubToken, dataDir: DATA_DIR, secrets: secretList });
+
+const copilot = config.copilotAgent === 'fake'
+  ? createFakeCopilotAgent()
+  : createCopilotAgent({
+      token: secrets.copilotToken,
+      model: config.copilotModel,
+      reasoningEffort: config.copilotReasoningEffort,
+      secrets: secretList,
+    });
+
+let watch;
+
+const commentLoop = createCommentLoop({
+  store,
+  github,
+  copilot,
+  secrets: secretList,
+  onChange: () => broadcast(),
+  runLink: (runId) => `${latestBaseUrl}/#${runId}`,
+});
+
+watch = createWatchService({
+  store,
+  config,
+  secrets,
+  github,
+  commentLoop,
+  publicBaseUrl: () => latestBaseUrl,
+  onChange: () => broadcast(),
+});
+
 const orchestrator = createOrchestrator({
   store,
   runners: createDemoRunners({ delayMs: DEMO_STEP_MS }),
   publicBaseUrl: () => latestBaseUrl,
-  onChange: (snapshot) => {
-    broadcast(snapshot);
+  watch,
+  onChange: () => {
+    broadcast();
   },
 });
 
 function json(res, status, body) {
-  const payload = JSON.stringify(body, null, 2);
+  const payload = JSON.stringify(redactValue(body, secretList), null, 2);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
   });
   res.end(payload);
+}
+
+function readRawBody(req, { limit = 1_000_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        const error = new Error('Request body is too large');
+        error.status = 413;
+        reject(error);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
 }
 
 function readBody(req) {
@@ -65,13 +132,16 @@ function readBody(req) {
 
 function snapshotPayload() {
   const state = store.snapshot();
-  return {
+  return redactValue({
     runs: state.runs,
     blocked: orchestrator.listBlocked(),
     steps: STEPS,
     stepLabels: STEP_LABELS,
+    watchSteps: WATCH_STEPS,
+    watchStepLabels: WATCH_STEP_LABELS,
+    config: publicConfig(config, secrets),
     generatedAt: new Date().toISOString(),
-  };
+  }, secretList);
 }
 
 function broadcast() {
@@ -122,7 +192,7 @@ async function handleApi(req, res, url) {
   latestBaseUrl = publicBaseUrl(req);
 
   if (req.method === 'GET' && url.pathname === '/api/health') {
-    json(res, 200, { ok: true });
+    json(res, 200, { ok: true, config: publicConfig(config, secrets) });
     return;
   }
 
@@ -157,6 +227,16 @@ async function handleApi(req, res, url) {
     req.on('close', () => {
       sseClients.delete(res);
     });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/webhooks/github') {
+    const rawBody = await readRawBody(req);
+    const result = await watch.handleWebhook({
+      headers: req.headers,
+      rawBody,
+    });
+    json(res, result.status, result.body);
     return;
   }
 
@@ -206,13 +286,14 @@ const server = http.createServer(async (req, res) => {
     json(res, 405, { error: 'Method not allowed' });
   } catch (error) {
     const status = error.status || 500;
-    json(res, status, { error: error.message || 'Internal error' });
+    json(res, status, { error: safeErrorMessage(error, secretList) });
   }
 });
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isMain) {
+  watch.startPolling();
   server.listen(PORT, HOST, () => {
     latestBaseUrl = process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`;
     console.log(`PR factory listening on http://localhost:${PORT}`);
@@ -220,4 +301,4 @@ if (isMain) {
   });
 }
 
-export { server, store, orchestrator };
+export { server, store, orchestrator, watch };
