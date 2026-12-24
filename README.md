@@ -6,8 +6,11 @@ This system never merges a pull request.
 
 ## Run locally
 
+Use Node.js 24 LTS. The demo does not need any tokens.
+
 ```bash
-npm start
+npm ci
+HOST=127.0.0.1 npm start
 ```
 
 `npm start` builds the React page, then serves it with the API on [http://localhost:3000](http://localhost:3000). Click **Start demo run**, or:
@@ -21,8 +24,10 @@ The demo flow stays on this machine. It does not clone or change other repositor
 Optional environment variables:
 
 - `PORT` (default `3000`)
+- `HOST` (default `0.0.0.0`)
 - `DEMO_STEP_MS` (default `1500`) — delay for each demo step
 - `DATA_DIR` (default `./data`)
+- `PUBLIC_BASE_URL` — externally reachable HTTPS URL used for run links
 - `WATCHED_REPOS` — optional comma-separated `owner/name` seed. The page can add repositories and pull requests even when this is empty.
 - `GITHUB_WEBHOOK_SECRET` — shared secret used to verify `X-Hub-Signature-256`
 - `GITHUB_TOKEN` — token used to read pull requests, push comment fixes, and resolve review threads
@@ -108,6 +113,20 @@ The Copilot SDK integration uses `@microsoft/copilot-sdk` (`CopilotClient`, `cre
 
 Each run records every received event and every loop round: current step, timestamps, the comment or check, the in-scope decision, and whether the run is blocked on a human. The flowchart page shows those records live over `GET /api/stream`.
 
+## Deploy to Azure App Service
+
+[The deploy workflow](.github/workflows/deploy.yml) runs on pushes to `main`, including pull request merges. It installs the lockfile, runs the build and tests, and deploys a ZIP of the built UI, server, and production dependencies. Failed builds do not deploy. Once set up, the workflow can also be run manually from `main`.
+
+If you connect the app to GitHub in Azure's Deployment Center, use this workflow rather than generating a second one.
+
+One-time setup:
+
+1. Use the existing `pr-factory` Linux App Service with Node.js 24 LTS, startup command `node server.js`, and `SCM_DO_BUILD_DURING_DEPLOYMENT=false`. Keep one instance: the store only coordinates writes within one process. Keep `DATA_DIR=/home/data/pr-factory` outside the deployment directory so state and watch targets survive deployments. Set `PUBLIC_BASE_URL` to the site's HTTPS URL.
+2. In App Service **Authentication**, upgrade to Auth V2 if needed, configure a sign-in provider (for example, Microsoft Entra ID restricted to assigned operators), and require authentication. Then use the Azure CLI `authV2` extension and run `az webapp auth update -g <resource-group> -n pr-factory --excluded-paths /api/webhooks/github`. The dashboard and its approval and watch-target APIs have no in-app login. The workflow checks both the Azure settings and whether the live API blocks anonymous requests.
+3. Create a GitHub environment named `production` and allow deployments only from `main`. Require pull requests for `main` and do not let the runtime GitHub token bypass the rule. Otherwise, direct pushes to `main` also deploy.
+4. Set up [Azure OIDC for GitHub Actions](https://learn.microsoft.com/en-us/azure/app-service/deploy-github-actions) with a Microsoft Entra application or user-assigned managed identity. Use issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`, and subject `repo:huimiu/pr-factory:environment:production`. Grant that identity **Website Contributor** scoped to the App Service, not the subscription.
+5. In the `production` environment, set the variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, and `AZURE_WEBAPP_NAME` (`pr-factory`). Deployment does not use a publish profile or the application's runtime tokens.
+
 ## Secrets
 
 Secrets are read only from the process environment. On Azure App Service that means application settings, optionally backed by Key Vault references. Do not put tokens in the repository, the page, or checked-in config.
@@ -119,12 +138,9 @@ Secrets are read only from the process environment. On Azure App Service that me
 
 Operator setup before the deployed site can watch real pull requests:
 
-1. Set the application settings above. `WATCHED_REPOS` is optional; repositories and pull requests can be added from the page.
-2. Point each watched repository webhook at `https://<app-host>/api/webhooks/github`
-3. Use the same webhook secret stored in `GITHUB_WEBHOOK_SECRET`
-4. Subscribe the webhook to pull requests, pull request review comments, issue comments, check runs, and workflow runs
-5. Give the GitHub token permission to read pull requests, push to the pull request branch, and resolve review threads
-6. Give the Copilot token access to Copilot for `gpt-6.2-sol`
+1. Set the application settings above. Give `GITHUB_TOKEN` access only to the repositories it needs, with **Contents** and **Pull requests** read/write permissions. Give `COPILOT_GITHUB_TOKEN` access to Copilot and the configured model (`gpt-6.2-sol` by default). Git must be available on the host; the SDK ships its Copilot CLI.
+2. In each watched repository, add a webhook at `https://<app-host>/api/webhooks/github` with content type `application/json` and the same secret as `GITHUB_WEBHOOK_SECRET`. Subscribe to pull requests, pull request review comments, issue comments, check runs, and workflow runs. Check that GitHub's ping delivery succeeds.
+3. Add the repository or PR in the signed-in dashboard, or seed repositories using `WATCHED_REPOS`. Only enable the write-enabled loop where PR comments come from trusted contributors: a signed delivery authenticates GitHub, not the commenter, and an accepted comment can cause the agent to push code. The current Git client expects the PR branch to live in the watched repository, not in a fork.
 
 ## Tests
 

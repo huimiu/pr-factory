@@ -1,0 +1,93 @@
+name: Deploy to Azure App Service
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Package the production app
+        run: |
+          npm prune --omit=dev
+          zip -qr "$RUNNER_TEMP/pr-factory.zip" dist lib node_modules package.json server.js
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pr-factory
+          path: ${{ runner.temp }}/pr-factory.zip
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 7
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: production
+    permissions:
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_WEBAPP_NAME: ${{ vars.AZURE_WEBAPP_NAME }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: pr-factory
+          path: ${{ runner.temp }}
+      - uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Verify App Service authentication
+        shell: bash
+        run: |
+          : "${AZURE_RESOURCE_GROUP:?Set the AZURE_RESOURCE_GROUP production variable}"
+          : "${AZURE_WEBAPP_NAME:?Set the AZURE_WEBAPP_NAME production variable}"
+          app=$(az webapp show --resource-group "$AZURE_RESOURCE_GROUP" --name "$AZURE_WEBAPP_NAME" \
+            --query '{id:id, hostname:defaultHostName}' -o json)
+          app_id=$(jq -er .id <<< "$app")
+          if ! az rest --method get --uri "$app_id/config/authsettingsV2?api-version=2024-04-01" --query properties -o json |
+            jq -e '
+              .platform.enabled == true and
+              (.platform.configFilePath // "") == "" and
+              .globalValidation.requireAuthentication == true and
+              (.globalValidation.unauthenticatedClientAction | IN("RedirectToLoginPage", "Return401", "Return403")) and
+              .globalValidation.excludedPaths == ["/api/webhooks/github"]
+            ' > /dev/null; then
+            echo "::error::Require App Service authentication, with /api/webhooks/github as the only excluded path."
+            exit 1
+          fi
+          hostname=$(jq -er .hostname <<< "$app")
+          status=$(curl -sS --max-time 20 --retry 2 -o /dev/null -w '%{http_code}' "https://$hostname/api/runs")
+          case "$status" in
+            302|401|403) ;;
+            *) echo "::error::The live dashboard API did not enforce authentication (HTTP $status)."; exit 1 ;;
+          esac
+      - name: Deploy and wait for startup
+        run: |
+          az webapp deploy --resource-group "$AZURE_RESOURCE_GROUP" --name "$AZURE_WEBAPP_NAME" \
+            --src-path "$RUNNER_TEMP/pr-factory.zip" --type zip --track-status true --timeout 600000
