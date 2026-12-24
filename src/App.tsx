@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { AlertCircleIcon, FactoryIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { RunFlowchart } from '@/components/run-flowchart';
@@ -34,11 +34,11 @@ import { Separator } from '@/components/ui/separator';
 import { Spinner } from '@/components/ui/spinner';
 import { Toaster } from '@/components/ui/sonner';
 import { STEP_LABELS, formatTime } from '@/lib/run-flow';
-import type { Run, Snapshot } from '@/lib/types';
+import type { Run, Snapshot, WatchTarget } from '@/lib/types';
 
 function runBadge(run: Run) {
   if (run.blockedOnHuman) {
-    return <Badge className="bg-status-waiting text-background">Waiting for approval</Badge>;
+    return <Badge className="bg-status-waiting text-background">Waiting for a human</Badge>;
   }
   if (run.status === 'finished') {
     return <Badge className="bg-status-complete text-background">Finished</Badge>;
@@ -74,12 +74,13 @@ function RunCard({
           ) : null}
         </div>
         <RunFlowchart run={run} />
+        {run.kind === 'watch' ? <WatchDetails run={run} /> : null}
         {run.blockedOnHuman ? (
           <Alert>
             <AlertCircleIcon />
-            <AlertTitle>Waiting for approval</AlertTitle>
+            <AlertTitle>Waiting for a human</AlertTitle>
             <AlertDescription>
-              Decision needed: {run.decisionNeeded}. This run will not finish or merge until a person decides.
+              Decision needed: {run.decisionNeeded?.replace(/\.+$/, '')}. This run will not finish or merge until a person decides.
             </AlertDescription>
           </Alert>
         ) : null}
@@ -88,7 +89,7 @@ function RunCard({
         {run.blockedOnHuman ? (
           <>
             <Button data-approve={run.id} onClick={() => onDecide(run.id, 'approve')}>
-              Approve
+              {run.kind === 'watch' ? 'Acknowledge and continue watching' : 'Approve'}
             </Button>
             <Button
               data-reject={run.id}
@@ -145,6 +146,8 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [liveState, setLiveState] = useState<'connecting' | 'live' | 'error'>('connecting');
   const [starting, setStarting] = useState(false);
+  const [watchInput, setWatchInput] = useState('');
+  const [addingTarget, setAddingTarget] = useState(false);
 
   useEffect(() => {
     const source = new EventSource('/api/stream');
@@ -182,8 +185,37 @@ export default function App() {
     }
   }
 
+  async function addWatchTarget(event: FormEvent) {
+    event.preventDefault();
+    setAddingTarget(true);
+    try {
+      const response = await fetch('/api/watch-targets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: watchInput }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast.error(body.error || 'Could not add that watch target');
+        return;
+      }
+      setWatchInput('');
+    } finally {
+      setAddingTarget(false);
+    }
+  }
+
+  async function removeWatchTarget(target: WatchTarget) {
+    const response = await fetch(`/api/watch-targets/${target.id}`, { method: 'DELETE' });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      toast.error(body.error || 'Could not remove that watch target');
+    }
+  }
+
   const runs = snapshot?.runs ?? [];
   const blocked = snapshot?.blocked ?? [];
+  const targets = snapshot?.watchTargets ?? [];
 
   return (
     <div className="mx-auto flex min-h-svh w-full max-w-6xl flex-col gap-6 px-4 py-8">
@@ -192,8 +224,9 @@ export default function App() {
           <p className="text-xs tracking-widest text-muted-foreground uppercase">Hui · local factory</p>
           <h1 className="font-heading text-3xl font-medium">PR Factory</h1>
           <p className="max-w-2xl text-muted-foreground">
-            Each run moves through pickup, implement, review, then stops at the human gate.
-            Nothing finishes, and nothing is merged, until a person approves.
+            Demo runs move through pickup, implement, review, then stop at the human gate.
+            Watched pull requests record GitHub events and run a bounded comment loop.
+            Nothing is merged, and out-of-scope comments wait for a person.
           </p>
         </div>
         <div className="flex flex-col items-start gap-3 sm:items-end">
@@ -210,6 +243,87 @@ export default function App() {
           </Button>
         </div>
       </header>
+
+      {snapshot?.config ? (
+        <Alert>
+          <AlertTitle>Watch configuration</AlertTitle>
+          <AlertDescription>
+            webhook secret {snapshot.config.webhookConfigured ? 'configured' : 'missing'}
+            {' · '}
+            GitHub token {snapshot.config.githubTokenConfigured ? 'configured' : 'missing'}
+            {' · '}
+            Copilot {snapshot.config.copilotAgent === 'fake' ? 'fake agent' : snapshot.config.copilotConfigured ? 'configured' : 'missing'}
+            {' · '}
+            model {snapshot.config.copilotModel}
+            {' · '}
+            round limit {snapshot.config.commentLoopMaxRounds}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      <Card data-watch-targets="panel">
+        <CardHeader>
+          <CardTitle>Watched repositories and pull requests</CardTitle>
+          <CardDescription>
+            Paste a pull request URL, a repository URL, or owner/repo. A pull request URL watches that pull request.
+            A repository URL watches that repository&apos;s pull requests. These controls are open the same way Approve and Reject are.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <form className="flex flex-col gap-2 sm:flex-row" onSubmit={addWatchTarget}>
+            <input
+              data-watch-input="url"
+              className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-input/30 px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              value={watchInput}
+              onChange={(event) => setWatchInput(event.target.value)}
+              placeholder="https://github.com/owner/repo/pull/123"
+              autoComplete="off"
+            />
+            <Button type="submit" data-watch-add="submit" disabled={addingTarget || !watchInput.trim()}>
+              {addingTarget ? <Spinner data-icon="inline-start" /> : null}
+              Add
+            </Button>
+          </form>
+          {targets.length === 0 ? (
+            <p className="text-sm text-muted-foreground" data-watch-empty="yes">
+              Nothing is being watched yet. Add a pull request or repository to start.
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-2" data-watch-list="yes">
+              {targets.map((target) => (
+                <li
+                  key={target.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2"
+                  data-watch-target={target.kind === 'pull' ? `${target.repo}#${target.number}` : target.repo}
+                  data-watch-kind={target.kind}
+                >
+                  <div className="flex flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium">
+                        {target.kind === 'pull' ? `${target.repo}#${target.number}` : target.repo}
+                      </span>
+                      <Badge variant="outline">
+                        {target.kind === 'pull' ? 'Pull request' : 'Repository'}
+                      </Badge>
+                    </div>
+                    <a className="text-sm text-muted-foreground underline-offset-4 hover:underline" href={target.url}>
+                      {target.url}
+                    </a>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    data-watch-remove={target.id}
+                    onClick={() => removeWatchTarget(target)}
+                  >
+                    Remove
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
 
       {blocked.length > 0 ? (
         <Alert>
@@ -269,6 +383,102 @@ export default function App() {
         )}
       </section>
       <Toaster />
+    </div>
+  );
+}
+
+function WatchDetails({ run }: { run: Run }) {
+  const events = run.events ?? [];
+  const rounds = run.commentLoop?.rounds ?? [];
+
+  return (
+    <div className="flex flex-col gap-4" data-watch-details={run.id}>
+      <div className="flex flex-wrap gap-2 text-sm text-muted-foreground">
+        <span data-loop-status={run.commentLoop?.status ?? 'idle'}>
+          Comment loop: {run.commentLoop?.status ?? 'idle'}
+        </span>
+        <span>
+          Rounds: {run.commentLoop?.roundsCompleted ?? 0}/{run.commentLoop?.maxRounds ?? 0}
+        </span>
+        <span>Pending comments: {run.pendingComments?.length ?? 0}</span>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <h3 className="text-sm font-medium">Received events</h3>
+        {events.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No GitHub events recorded yet.</p>
+        ) : (
+          <ol className="flex flex-col gap-2" data-event-list={run.id}>
+            {events.map((event) => (
+              <li
+                key={event.id}
+                className="rounded-lg border bg-muted/20 px-3 py-2 text-sm"
+                data-event-type={event.event ?? event.type}
+                data-comment-id={event.comment?.id ?? ''}
+                data-check-name={event.check?.name ?? ''}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline">{event.event ?? event.type}</Badge>
+                  <span className="text-muted-foreground">{formatTime(event.at)}</span>
+                  {event.action ? <span>action {event.action}</span> : null}
+                </div>
+                {event.comment ? (
+                  <p className="mt-1">
+                    Comment from {event.comment.author}: {event.comment.body}
+                  </p>
+                ) : null}
+                {event.check ? (
+                  <p className="mt-1">
+                    Check {event.check.name}: {event.check.conclusion}
+                  </p>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <h3 className="text-sm font-medium">Comment loop rounds</h3>
+        {rounds.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No comment rounds yet.</p>
+        ) : (
+          <ol className="flex flex-col gap-2" data-round-list={run.id}>
+            {rounds.map((round) => (
+              <li
+                key={`${round.round}-${round.startedAt}`}
+                className="rounded-lg border bg-muted/20 px-3 py-2 text-sm"
+                data-round={round.round}
+                data-round-action={round.action}
+                data-in-scope={round.decision ? String(round.decision.inScope) : ''}
+                data-blocked={round.blockedOnHuman ? 'yes' : 'no'}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline">Round {round.round}</Badge>
+                  <span>{round.action}</span>
+                  <span className="text-muted-foreground">{formatTime(round.startedAt)}</span>
+                </div>
+                <p className="mt-1">Comment: {round.comment.body}</p>
+                {round.decision ? (
+                  <p className="mt-1">
+                    In scope: {round.decision.inScope ? 'yes' : 'no'}
+                    {' · '}
+                    Reasonable: {round.decision.reasonable ? 'yes' : 'no'}
+                    {' · '}
+                    Ambiguous: {round.decision.ambiguous ? 'yes' : 'no'}
+                    {' · '}
+                    {round.decision.reason}
+                  </p>
+                ) : null}
+                <p className="mt-1 text-muted-foreground">
+                  Blocked on human: {round.blockedOnHuman ? 'yes' : 'no'}
+                </p>
+                {round.note ? <p className="mt-1">{round.note}</p> : null}
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
     </div>
   );
 }
