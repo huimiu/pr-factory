@@ -47,6 +47,16 @@ describe('state machine', () => {
     );
   });
 
+  it('skips only disabled optional steps even if other steps are listed', () => {
+    const run = { ...demoRun(), skippedSteps: ['implement', 'awaiting_approval'] };
+    assert.throws(() => applyTransition(run, 'implement'), IllegalTransitionError);
+    assert.throws(() => applyTransition(run, 'awaiting_approval'), IllegalTransitionError);
+    const reviewed = applyTransition(run, 'review');
+    const blocked = applyTransition(reviewed, 'awaiting_approval');
+    assert.equal(blocked.blockedOnHuman, true);
+    assert.throws(() => applyTransition(blocked, 'finish'), HumanGateError);
+  });
+
   it('records timestamps on each transition', () => {
     let run = demoRun();
     run = applyTransition(run, 'implement', { at: '2026-12-23T00:00:01.000Z' });

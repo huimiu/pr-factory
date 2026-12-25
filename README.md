@@ -33,15 +33,27 @@ Optional environment variables:
 - `GITHUB_TOKEN` — token used to read pull requests, push comment fixes, and resolve review threads
 - `COPILOT_GITHUB_TOKEN` — Copilot SDK token. Falls back to `GH_TOKEN`, then `GITHUB_TOKEN`
 - `COMMENT_LOOP_MAX_ROUNDS` (default `3`)
-- `COPILOT_MODEL` (default `gpt-6.2-sol`). `auto` is rejected.
-- `COPILOT_REASONING_EFFORT` (default `max`)
+- `COPILOT_MODEL` (default `gpt-6.2-sol`) — initial model for both Copilot nodes. `auto` is rejected.
+- `COPILOT_REASONING_EFFORT` (default `max`) — initial reasoning effort for both nodes
 - `GITHUB_POLL_MS` (default `0`) — optional comment reconciliation interval
 - `GITHUB_BOT_LOGIN` — ignore comments from this login
 - `PR_FACTORY_GITHUB=fake` / `PR_FACTORY_COPILOT=fake` — local fakes for verification without live GitHub or Copilot
 
+## Workflow settings
+
+Open **Workflow settings** (`/settings`) from the dashboard. Saved settings are shared across the factory, persist under `DATA_DIR`, and apply without a restart.
+
+- **Implementation** controls the demo implementation step and live comment fixes. When it is off, in-scope comments wait for a person instead of changing code, pushing a commit, or resolving a thread.
+- **Code review** controls the simulated review step in demo runs. It does not add an automated GitHub code review.
+- **Watch PR comments** pauses comment intake, polling, and new comment rounds. PR lifecycle events and failed checks still run. Queued comments resume when monitoring is enabled again; optional polling can also pick up missed comments.
+
+The comment scope check and implementation can use different Copilot models and reasoning efforts. **Load available models** uses the configured Copilot account, or you can enter an explicit model ID. **Model default** omits the reasoning override; it does not enable Auto model selection. The environment defaults apply until the settings are first saved.
+
+Demo runs keep their original step selection. A comment round already in progress keeps the settings it started with. Human approval remains required to finish a demo, and the factory never merges PRs.
+
 ## How the steps work
 
-Each run is an explicit state machine. Only these transitions are legal:
+Each demo run follows an explicit state machine:
 
 1. `pickup` → `implement`
 2. `implement` → `review`
@@ -49,7 +61,7 @@ Each run is an explicit state machine. Only these transitions are legal:
 4. `awaiting_approval` → `finish` after a human approves
 5. `awaiting_approval` → `rejected` after a human rejects
 
-Any other jump throws. The orchestrator cannot skip the human gate.
+The run skips `implement` or `review` only if the respective step was disabled when it started. The orchestrator cannot skip the human gate.
 
 Each run records:
 
@@ -66,7 +78,7 @@ Step work is done by pluggable runners (`pickup`, `implement`, `review`, `finish
 
 ## How approval works
 
-After review, the run enters `awaiting_approval` and stops. It stays there until a person decides.
+After the last enabled step, the demo run enters `awaiting_approval` and stops. It stays there until a person decides.
 
 - Page: **Approve** or **Reject** on a blocked run
 - API: `POST /api/runs/:id/approve` or `POST /api/runs/:id/reject`
@@ -104,12 +116,12 @@ When a new comment arrives on a watched pull request, the factory:
 
 1. Records the event on the run, including the comment, timestamp, and current step
 2. Asks the Copilot SDK whether the comment is reasonable and in scope
-3. If it is in scope, checks out the pull request branch, asks Copilot to change the code, pushes the commit to that branch, and marks the review thread resolved
+3. If it is in scope and implementation is enabled, checks out the pull request branch, asks Copilot to change the code, pushes the commit to that branch, and marks the review thread resolved
 4. Repeats until there are no pending comments, a comment needs a person, or `COMMENT_LOOP_MAX_ROUNDS` is reached
 
 Out-of-scope, unreasonable, or ambiguous comments stop at the human gate. The factory does not change code for those comments. A failed check also stops at the human gate. Approving a watch run acknowledges the gate and resumes watching. Rejecting stops that watch run. The factory never merges a pull request.
 
-The Copilot SDK integration uses `@microsoft/copilot-sdk` (`CopilotClient`, `createSession`, `sendAndWait`). Sessions pin `model: gpt-6.2-sol` and `inference.reasoningEffort: max`. There is no silent fallback to Auto. If a Copilot CLI process is started by the SDK, those same model and reasoning settings are required.
+The Copilot SDK integration uses `@microsoft/copilot-sdk` (`CopilotClient`, `createSession`, `sendAndWait`). Each session uses the model and reasoning settings for its node. There is no silent fallback to Auto.
 
 Each run records every received event and every loop round: current step, timestamps, the comment or check, the in-scope decision, and whether the run is blocked on a human. The flowchart page shows those records live over `GET /api/stream`.
 
@@ -121,8 +133,8 @@ If you connect the app to GitHub in Azure's Deployment Center, use this workflow
 
 One-time setup:
 
-1. Use the existing `pr-factory` Linux App Service with Node.js 24 LTS, startup command `node server.js`, and `SCM_DO_BUILD_DURING_DEPLOYMENT=false`. Keep one instance: the store only coordinates writes within one process. Keep `DATA_DIR=/home/data/pr-factory` outside the deployment directory so state and watch targets survive deployments. Set `PUBLIC_BASE_URL` to the site's HTTPS URL.
-2. In App Service **Authentication**, upgrade to Auth V2 if needed, configure a sign-in provider (for example, Microsoft Entra ID restricted to assigned operators), and require authentication. Then use the Azure CLI `authV2` extension and run `az webapp auth update -g <resource-group> -n pr-factory --excluded-paths /api/webhooks/github`. The dashboard and its approval and watch-target APIs have no in-app login. The workflow checks both the Azure settings and whether the live API blocks anonymous requests.
+1. Use the existing `pr-factory` Linux App Service with Node.js 24 LTS, startup command `node server.js`, and `SCM_DO_BUILD_DURING_DEPLOYMENT=false`. Keep one instance: the store only coordinates writes within one process. Keep `DATA_DIR=/home/data/pr-factory` outside the deployment directory so runs, watch targets, and workflow settings survive deployments. Set `PUBLIC_BASE_URL` to the site's HTTPS URL.
+2. In App Service **Authentication**, upgrade to Auth V2 if needed, configure a sign-in provider (for example, Microsoft Entra ID restricted to assigned operators), and require authentication. Then use the Azure CLI `authV2` extension and run `az webapp auth update -g <resource-group> -n pr-factory --excluded-paths /api/webhooks/github`. The dashboard, workflow settings, and their APIs have no in-app login. The workflow checks both the Azure settings and whether the live API blocks anonymous requests.
 3. Create a GitHub environment named `production` and allow deployments only from `main`. Require pull requests for `main` and do not let the runtime GitHub token bypass the rule. Otherwise, direct pushes to `main` also deploy.
 4. Set up [Azure OIDC for GitHub Actions](https://learn.microsoft.com/en-us/azure/app-service/deploy-github-actions) with a Microsoft Entra application or user-assigned managed identity. Use issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`, and subject `repo:huimiu@107838226/pr-factory@1508302125:environment:production`. The subject includes the owner and repository IDs because this repository uses [immutable GitHub OIDC subjects](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims). Grant that identity **Website Contributor** scoped to the App Service, not the subscription.
 5. In the `production` environment, set the variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, and `AZURE_WEBAPP_NAME` (`pr-factory`). Deployment does not use a publish profile or the application's runtime tokens.

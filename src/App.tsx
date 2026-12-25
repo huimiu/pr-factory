@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertCircleIcon, FactoryIcon } from 'lucide-react';
+import { AlertCircleIcon, FactoryIcon, Settings2Icon } from 'lucide-react';
 import { toast } from 'sonner';
 import { RunFlowchart } from '@/components/run-flowchart';
+import { WorkflowSettingsPage } from '@/components/workflow-settings-page';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import {
   Card,
   CardAction,
@@ -67,6 +68,9 @@ function RunCard({
         <div className="flex flex-wrap gap-2 text-sm text-muted-foreground">
           <span>Current step: {STEP_LABELS[run.currentStep]}</span>
           <span>Blocked on human: {run.blockedOnHuman ? 'yes' : 'no'}</span>
+          {run.skippedSteps?.length ? (
+            <span>Skipped: {run.skippedSteps.map((step) => STEP_LABELS[step]).join(', ')}</span>
+          ) : null}
           {run.approval ? (
             <span>
               Human {run.approval.decision} recorded at {formatTime(run.approval.at)}
@@ -143,6 +147,12 @@ function RunCard({
 }
 
 export default function App() {
+  return window.location.pathname.replace(/\/$/, '') === '/settings'
+    ? <WorkflowSettingsPage />
+    : <RunsDashboard />;
+}
+
+function RunsDashboard() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [liveState, setLiveState] = useState<'connecting' | 'live' | 'error'>('connecting');
   const [starting, setStarting] = useState(false);
@@ -224,7 +234,7 @@ export default function App() {
           <p className="text-xs tracking-widest text-muted-foreground uppercase">Hui · local factory</p>
           <h1 className="font-heading text-3xl font-medium">PR Factory</h1>
           <p className="max-w-2xl text-muted-foreground">
-            Demo runs move through pickup, implement, review, then stop at the human gate.
+            Demo runs execute the enabled steps, then stop at the human gate.
             Watched pull requests record GitHub events and run a bounded comment loop.
             Nothing is merged, and out-of-scope comments wait for a person.
           </p>
@@ -237,10 +247,16 @@ export default function App() {
                 ? 'Live updates interrupted · retrying'
                 : 'Connecting…'}
           </p>
-          <Button onClick={startDemo} disabled={starting}>
-            {starting ? <Spinner data-icon="inline-start" /> : null}
-            Start demo run
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <a href="/settings" className={buttonVariants({ variant: 'outline', className: 'cursor-pointer' })}>
+              <Settings2Icon aria-hidden="true" />
+              Workflow settings
+            </a>
+            <Button onClick={startDemo} disabled={starting}>
+              {starting ? <Spinner data-icon="inline-start" /> : null}
+              Start demo run
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -254,7 +270,7 @@ export default function App() {
             {' · '}
             Copilot {snapshot.config.copilotAgent === 'fake' ? 'fake agent' : snapshot.config.copilotConfigured ? 'configured' : 'missing'}
             {' · '}
-            model {snapshot.config.copilotModel}
+            PR comment monitoring {snapshot.workflowSettings?.watchComments.enabled === false ? 'paused' : 'on'}
             {' · '}
             round limit {snapshot.config.commentLoopMaxRounds}
           </AlertDescription>
