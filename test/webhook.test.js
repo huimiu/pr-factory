@@ -6,6 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHmac } from 'node:crypto';
+import { createCommentLoop } from '../lib/comment-loop.js';
+import { createFakeGitHubClient } from '../lib/fake-github.js';
+import { createStore } from '../lib/store.js';
+import { createWatchService } from '../lib/watch.js';
+import { startWatchRun } from '../lib/watch-state.js';
 
 const root = path.dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
 const SECRET = 'webhook-test-secret-value';
@@ -104,6 +109,21 @@ describe('GitHub webhook intake and comment loop', () => {
     return body.run;
   }
 
+  async function updateSettings(t, update) {
+    const url = `${base}/api/workflow-settings`;
+    const { settings } = await (await fetch(url)).json();
+    const put = async (body) => {
+      const response = await fetch(url, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 200);
+    };
+    await put(update(settings));
+    t.after(() => put(settings));
+  }
+
   before(async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-factory-webhook-'));
     child = spawn(process.execPath, ['server.js'], {
@@ -118,6 +138,7 @@ describe('GitHub webhook intake and comment loop', () => {
         GITHUB_TOKEN: TOKEN,
         COPILOT_GITHUB_TOKEN: TOKEN,
         WATCHED_REPOS: 'acme/widgets',
+        GITHUB_POLL_MS: '0',
         COMMENT_LOOP_MAX_ROUNDS: '2',
         PR_FACTORY_GITHUB: 'fake',
         PR_FACTORY_COPILOT: 'fake',
@@ -305,4 +326,158 @@ describe('GitHub webhook intake and comment loop', () => {
     }
     assert.match(JSON.stringify(run), /\[redacted\]/);
   });
+
+  it('pauses PR comments without disabling failed-check events', async (t) => {
+    await updateSettings(t, (settings) => ({
+      ...settings,
+      watchComments: { ...settings.watchComments, enabled: false },
+    }));
+    const comment = await postWebhook({
+      event: 'pull_request_review_comment',
+      delivery: 'delivery-monitor-off',
+      payload: reviewCommentPayload({ commentId: 55, number: 12, body: 'Please rename this helper.' }),
+    });
+    assert.equal(comment.status, 202);
+    assert.deepEqual(await comment.json(), { ok: true, ignored: true, reason: 'comment_monitoring_disabled' });
+
+    const { runId } = await (await postWebhook({
+      event: 'check_run',
+      delivery: 'delivery-monitor-off-check',
+      payload: failedCheckPayload({ number: 12 }),
+    })).json();
+    const run = await getRun(runId);
+    assert.equal(run.blockedOnHuman, true);
+    assert.equal(run.pendingComments.length, 0);
+    assert.equal(run.events.some((event) => event.comment?.id === '55'), false);
+
+    const closed = await postWebhook({
+      event: 'pull_request',
+      delivery: 'delivery-monitor-off-closed',
+      payload: {
+        action: 'closed',
+        repository: { full_name: 'acme/widgets' },
+        pull_request: { number: 12 },
+      },
+    });
+    assert.equal(closed.status, 202);
+    assert.equal((await getRun(runId)).status, 'finished');
+  });
+
+  it('routes in-scope comments to a person without checking out code when implementation is disabled', async (t) => {
+    await updateSettings(t, (settings) => ({
+      ...settings,
+      implement: { ...settings.implement, enabled: false },
+    }));
+    const { runId } = await (await postWebhook({
+      event: 'pull_request_review_comment',
+      delivery: 'delivery-implement-off',
+      payload: reviewCommentPayload({ commentId: 56, number: 13, body: 'Please rename this helper.' }),
+    })).json();
+    const run = await waitFor(async () => {
+      const current = await getRun(runId);
+      return current.blockedOnHuman ? current : null;
+    });
+    assert.equal(run.commentLoop.rounds[0].decision.inScope, true);
+    assert.equal(run.commentLoop.rounds[0].action, 'human_gate');
+    assert.match(run.decisionNeeded, /implementation is disabled/i);
+    assert.equal(fs.existsSync(path.join(dataDir, 'work', 'acme', 'widgets', 'pr-13')), false);
+  });
+});
+
+it('keeps the active round on its original models and pauses the next queued comment', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-factory-model-settings-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const store = createStore({ dataDir });
+  const github = createFakeGitHubClient({ dataDir });
+  const settings = {
+    watchComments: { enabled: true, model: 'scope-model', reasoningEffort: 'low' },
+    implement: { enabled: true, model: 'fix-model', reasoningEffort: null },
+  };
+  const paused = {
+    watchComments: { enabled: false, model: 'scope-next', reasoningEffort: 'medium' },
+    implement: { enabled: true, model: 'fix-next', reasoningEffort: 'high' },
+  };
+  const run = startWatchRun({
+    id: 'model-round',
+    pr: { repo: 'acme/widgets', number: 1, title: 'Test model selection' },
+    maxRounds: 2,
+  });
+  run.pendingComments.push(
+    { id: 'model-comment', kind: 'review', body: 'Rename a helper.' },
+    { id: 'next-comment', kind: 'review', body: 'Update the test name.' },
+  );
+  await store.mutate((state) => {
+    state.runs.push(run);
+    state.workflowSettings = settings;
+  });
+  const calls = [];
+  const loop = createCommentLoop({
+    store,
+    github,
+    getWorkflowSettings: (state) => state.workflowSettings,
+    copilot: {
+      async judgeComment({ comment, modelSettings }) {
+        calls.push(['judge', modelSettings]);
+        if (comment.id === 'model-comment') {
+          await store.mutate((state) => { state.workflowSettings = paused; });
+        }
+        return { inScope: true, reasonable: true, ambiguous: false };
+      },
+      async implementComment({ modelSettings }) {
+        calls.push(['implement', modelSettings]);
+        return { summary: 'Local fake fix.' };
+      },
+    },
+  });
+
+  const result = await loop.runLoop(run.id);
+  assert.deepEqual(calls, [['judge', settings.watchComments], ['implement', settings.implement]]);
+  assert.equal(result.commentLoop.rounds[0].action, 'resolved');
+  assert.deepEqual(result.pendingComments.map((comment) => comment.id), ['next-comment']);
+
+  const resumed = { ...paused, watchComments: { ...paused.watchComments, enabled: true } };
+  await store.mutate((state) => { state.workflowSettings = resumed; });
+  const completed = await loop.runLoop(run.id);
+  assert.deepEqual(calls.slice(2), [['judge', resumed.watchComments], ['implement', resumed.implement]]);
+  assert.equal(completed.pendingComments.length, 0);
+});
+
+it('reconciles a polled comment skipped when monitoring was paused during intake', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-factory-poll-settings-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const store = createStore({ dataDir });
+  const setMonitoring = (enabled) => store.mutate((state) => {
+    state.workflowSettings = { watchComments: { enabled } };
+  });
+  const pr = { repo: 'acme/widgets', number: 14, title: 'Test polling' };
+  let pauseOnLookup = true;
+  const watch = createWatchService({
+    store,
+    config: { githubPollMs: 1000, commentLoopMaxRounds: 2 },
+    secrets: {},
+    getWatchTargets: () => [{ kind: 'repo', repo: pr.repo }],
+    getWorkflowSettings: (state = store.snapshot()) => state.workflowSettings,
+    commentLoop: { runLoop: async () => {} },
+    github: {
+      listOpenPullRequests: async () => [pr],
+      listReviewComments: async () => [{ id: '61', body: 'Rename a helper.' }],
+      async getPullRequest() {
+        if (pauseOnLookup) {
+          pauseOnLookup = false;
+          await setMonitoring(false);
+        }
+        return pr;
+      },
+    },
+  });
+
+  await setMonitoring(true);
+  await watch.pollOnce();
+  assert.deepEqual(store.listRuns(), []);
+  await setMonitoring(true);
+  await watch.pollOnce();
+  await watch.pollOnce();
+  const [run] = store.listRuns();
+  assert.deepEqual(run.pendingComments.map((comment) => comment.id), ['61']);
+  assert.equal(run.events.length, 1);
 });

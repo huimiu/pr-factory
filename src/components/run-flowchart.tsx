@@ -11,15 +11,6 @@ import type { Run, StepId } from '@/lib/types';
 
 const nodeTypes = { step: StepNode };
 
-const DEMO_POSITIONS: Record<string, { x: number; y: number }> = {
-  pickup: { x: 0, y: 24 },
-  implement: { x: 210, y: 24 },
-  review: { x: 420, y: 24 },
-  awaiting_approval: { x: 630, y: 24 },
-  finish: { x: 880, y: 24 },
-  rejected: { x: 630, y: 170 },
-};
-
 const WATCH_POSITIONS: Record<string, { x: number; y: number }> = {
   watching: { x: 0, y: 24 },
   comment_loop: { x: 230, y: 24 },
@@ -36,15 +27,17 @@ function edgeActive(run: Run, from: StepId, to: StepId) {
 }
 
 export function RunFlowchart({ run }: { run: Run }) {
-  const steps = stepsForRun(run);
-  const positions = run.kind === 'watch' ? WATCH_POSITIONS : DEMO_POSITIONS;
+  const steps = useMemo(() => stepsForRun(run), [run]);
 
   const nodes = useMemo<StepFlowNode[]>(
     () =>
-      steps.map((step) => ({
+      steps.map((step, index) => ({
         id: step,
         type: 'step',
-        position: positions[step],
+        position: run.kind === 'watch' ? WATCH_POSITIONS[step] : {
+          x: (step === 'rejected' ? steps.indexOf('awaiting_approval') : index) * 210 + (step === 'finish' ? 40 : 0),
+          y: step === 'rejected' ? 170 : 24,
+        },
         data: {
           step,
           label: STEP_LABELS[step],
@@ -53,7 +46,7 @@ export function RunFlowchart({ run }: { run: Run }) {
         draggable: false,
         selectable: false,
       })),
-    [run, steps, positions],
+    [run, steps],
   );
 
   const edges = useMemo<Edge[]>(() => {
@@ -67,10 +60,7 @@ export function RunFlowchart({ run }: { run: Run }) {
           ['watching', 'finish'],
         ]
       : [
-          ['pickup', 'implement'],
-          ['implement', 'review'],
-          ['review', 'awaiting_approval'],
-          ['awaiting_approval', 'finish'],
+          ...steps.slice(0, -2).map((step, index): [StepId, StepId] => [step, steps[index + 1]]),
           ['awaiting_approval', 'rejected', 'reject'],
         ];
 
@@ -89,7 +79,7 @@ export function RunFlowchart({ run }: { run: Run }) {
         },
       };
     });
-  }, [run]);
+  }, [run, steps]);
 
   return (
     <div

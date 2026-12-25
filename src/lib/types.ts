@@ -88,6 +88,7 @@ export type Run = {
   id: string;
   kind?: 'demo' | 'watch';
   pr: PullRequestRef;
+  skippedSteps?: ('implement' | 'review')[];
   currentStep: StepId;
   blockedOnHuman: boolean;
   decisionNeeded: string | null;
@@ -141,10 +142,36 @@ export type PublicConfig = {
   copilotAgent: string;
 };
 
+export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+export type AgentNodeSettings = {
+  enabled: boolean;
+  model: string;
+  reasoningEffort: ReasoningEffort | null;
+};
+
+export type WorkflowSettings = {
+  implement: AgentNodeSettings;
+  review: boolean;
+  watchComments: AgentNodeSettings;
+};
+
+export type WorkflowSettingsResponse = {
+  settings: WorkflowSettings;
+  reasoningEfforts: ReasoningEffort[];
+};
+
+export type WorkflowModel = {
+  id: string;
+  name: string;
+  reasoningEfforts: ReasoningEffort[];
+};
+
 export type Snapshot = {
   runs: Run[];
   blocked: BlockedRun[];
   config?: PublicConfig;
   watchTargets?: WatchTarget[];
+  workflowSettings?: WorkflowSettings;
   generatedAt: string;
 };

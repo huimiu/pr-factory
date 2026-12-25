@@ -6,7 +6,7 @@ import { createStore } from './lib/store.js';
 import { createDemoRunners } from './lib/runners.js';
 import { createOrchestrator } from './lib/orchestrator.js';
 import { STEP_LABELS, STEPS } from './lib/state-machine.js';
-import { loadConfig, publicConfig } from './lib/config.js';
+import { defaultWorkflowSettings, loadConfig, parseWorkflowSettings, publicConfig, REASONING_EFFORTS } from './lib/config.js';
 import { loadSecrets, redactValue, safeErrorMessage, secretValues } from './lib/secrets.js';
 import { createGitHubClient } from './lib/github-client.js';
 import { createFakeGitHubClient } from './lib/fake-github.js';
@@ -28,6 +28,8 @@ const secrets = loadSecrets();
 const secretList = secretValues(secrets);
 const config = loadConfig();
 const store = createStore({ dataDir: DATA_DIR });
+const workflowDefaults = defaultWorkflowSettings(config);
+const getWorkflowSettings = (state = store.snapshot()) => state.workflowSettings ?? workflowDefaults;
 const watchTargets = createWatchTargetStore({
   store,
   seedRepos: config.watchedRepos,
@@ -50,8 +52,6 @@ const copilot = config.copilotAgent === 'fake'
   ? createFakeCopilotAgent()
   : createCopilotAgent({
       token: secrets.copilotToken,
-      model: config.copilotModel,
-      reasoningEffort: config.copilotReasoningEffort,
       secrets: secretList,
     });
 
@@ -61,6 +61,7 @@ const commentLoop = createCommentLoop({
   store,
   github,
   copilot,
+  getWorkflowSettings,
   secrets: secretList,
   onChange: () => broadcast(),
   runLink: (runId) => `${latestBaseUrl}/#${runId}`,
@@ -72,6 +73,7 @@ watch = createWatchService({
   secrets,
   github,
   commentLoop,
+  getWorkflowSettings,
   publicBaseUrl: () => latestBaseUrl,
   onChange: () => broadcast(),
   getWatchTargets: () => watchTargets.list(),
@@ -101,39 +103,31 @@ function readRawBody(req, { limit = 1_000_000 } = {}) {
     const chunks = [];
     let size = 0;
     req.on('data', (chunk) => {
+      if (size > limit) return;
       size += chunk.length;
       if (size > limit) {
         const error = new Error('Request body is too large');
         error.status = 413;
         reject(error);
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('end', () => {
+      if (size <= limit) resolve(Buffer.concat(chunks));
+    });
     req.on('error', reject);
   });
 }
 
-function readBody(req) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    req.on('data', (chunk) => chunks.push(chunk));
-    req.on('end', () => {
-      if (chunks.length === 0) {
-        resolve({});
-        return;
-      }
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-      } catch (error) {
-        error.status = 400;
-        reject(error);
-      }
-    });
-    req.on('error', reject);
-  });
+async function readBody(req, { limit = Infinity } = {}) {
+  const rawBody = await readRawBody(req, { limit });
+  if (!rawBody.length) return {};
+  try {
+    return JSON.parse(rawBody.toString('utf8'));
+  } catch (cause) {
+    throw Object.assign(new Error('Request body must be valid JSON', { cause }), { status: 400 });
+  }
 }
 
 function snapshotPayload() {
@@ -150,6 +144,7 @@ function snapshotPayload() {
       watchedRepos: [...new Set((state.watchTargets ?? []).map((target) => target.repo))],
     },
     watchTargets: state.watchTargets ?? [],
+    workflowSettings: getWorkflowSettings(state),
     generatedAt: new Date().toISOString(),
   }, secretList);
 }
@@ -214,6 +209,32 @@ async function handleApi(req, res, url) {
 
   if (req.method === 'GET' && url.pathname === '/api/watch-targets') {
     json(res, 200, { targets: watchTargets.list() });
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/workflow-settings') {
+    json(res, 200, { settings: getWorkflowSettings(), reasoningEfforts: REASONING_EFFORTS });
+    return;
+  }
+
+  if (req.method === 'PUT' && url.pathname === '/api/workflow-settings') {
+    const settings = parseWorkflowSettings(await readBody(req, { limit: 4096 }), secretList);
+    const resumed = await store.mutate((state) => {
+      const wasWatching = getWorkflowSettings(state).watchComments.enabled;
+      state.workflowSettings = settings;
+      return !wasWatching && settings.watchComments.enabled;
+    });
+    broadcast();
+    if (resumed) watch.resumeCommentMonitoring();
+    json(res, 200, { settings, reasoningEfforts: REASONING_EFFORTS });
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/workflow-models') {
+    const models = config.copilotAgent === 'fake'
+      ? [{ id: config.copilotModel, name: config.copilotModel, reasoningEfforts: REASONING_EFFORTS }]
+      : await copilot.listModels();
+    json(res, 200, { models });
     return;
   }
 
@@ -299,9 +320,14 @@ async function handleApi(req, res, url) {
 
   if (req.method === 'POST' && url.pathname === '/api/runs') {
     const body = await readBody(req);
+    const { implement, review } = getWorkflowSettings();
     const run = await orchestrator.createRun({
       demo: body.demo !== false && !body.pr,
       pr: body.pr,
+      skippedSteps: [
+        ...(implement.enabled ? [] : ['implement']),
+        ...(review ? [] : ['review']),
+      ],
     });
     json(res, 201, { run });
     return;

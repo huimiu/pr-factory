@@ -3,7 +3,7 @@ import type { Run, StepId, StepVisualState } from '@/lib/types';
 export const STEP_LABELS: Record<StepId, string> = {
   pickup: 'Pick up work',
   implement: 'Implement',
-  review: 'Review',
+  review: 'Code review',
   watching: 'Watch pull request',
   comment_loop: 'Handle review comments',
   awaiting_approval: 'Wait for human approval',
@@ -29,7 +29,8 @@ export const WATCH_FLOW_STEPS: StepId[] = [
 ];
 
 export function stepsForRun(run: Run): StepId[] {
-  return run.kind === 'watch' ? WATCH_FLOW_STEPS : FLOW_STEPS;
+  if (run.kind === 'watch') return WATCH_FLOW_STEPS;
+  return FLOW_STEPS.filter((step) => !run.skippedSteps?.some((skipped) => skipped === step));
 }
 
 export function stepVisualState(run: Run, step: StepId): StepVisualState {
